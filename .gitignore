@@ -15,3 +15,7 @@ wheels/
 /outputs/
 docs/
 /wandb/
+
+
+# td
+.todos/

@@ -359,3 +359,118 @@ def test_virtual_fold_score_matches_the_virtual_average():
     observed = observed_average(data[in_hidden], sorted(hidden.perturbation.unique()))
     expected = ((virtual_average(model, controls, hidden) - observed) ** 2).to_numpy().mean()
     assert evaluate(model)["mse"] == pytest.approx(expected)
+
+
+def test_gene_profiles_can_skip_centring():
+    means = pd.DataFrame([[1.0, 2.0], [3.0, 4.0], [5.0, 8.0]], index=["s1", "s2", "s3"])
+    genes = pd.Series({"s1": "A", "s2": "A", "s3": "B"})
+    profiles, _ = gene_profiles(means, genes, centre=False)
+    np.testing.assert_allclose(profiles.loc["A"], [2.0, 3.0])
+    np.testing.assert_allclose(profiles.loc["B"], [5.0, 8.0])
+
+
+CONFIGS = Path(__file__).parents[1] / "configs"
+
+
+@pytest.mark.parametrize(
+    "config, dataset", [("recall/rxrx1", "rxrx1"), ("recall/rxrx3_core", "rxrx3_core")]
+)
+def test_recall_configs_select_dataset_without_changing_rxrx1(config, dataset):
+    register_configs()
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose(config, overrides=["name=t"])
+    assert cfg.get("dataset", "rxrx1") == dataset
+    if dataset == "rxrx3_core":
+        assert list(cfg.proxy_controls) == ["positive"]
+        assert cfg.alignment == "tvn"
+        assert cfg.tvn.centre_scale == "plate" and cfg.tvn.coral == "experiment"
+        assert cfg.centre_genes is False
+        assert cfg.neural.variant == "hybrid"
+    else:
+        assert "dataset" not in cfg and "alignment" not in cfg and "centre_genes" not in cfg
+        assert cfg.proxy_controls == "positive"
+
+
+def recall_script():
+    """Import scripts/rxrx1/recall.py by path."""
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "scripts" / "rxrx1" / "recall.py"
+    spec = importlib.util.spec_from_file_location("recall_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def rxrx3_config(extra=()):
+    register_configs()
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        overrides = ["name=t", "tune=false", "alignment=none", "neural.device=cpu"]
+        return compose("recall/rxrx3_core", [*overrides, *extra])
+
+
+@pytest.fixture
+def rxrx3_script(monkeypatch):
+    from test_rxrx3_core import tiny_data
+
+    script = recall_script()
+    monkeypatch.setattr(script, "load_rxrx3_core", tiny_data)
+
+    def stop(*args, **kwargs):
+        raise RuntimeError("stop before fitting")
+
+    monkeypatch.setattr(script, "fit_linear", stop)
+    return script
+
+
+def test_rxrx3_load_returns_exclusions_without_writing(rxrx3_script, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    data, genes, excluded, dropped = rxrx3_script.load(rxrx3_config())
+    assert dropped == ["gene-001_2"]
+    assert data.obs.batch.astype(str).unique().tolist() == ["gene-001_1"]
+    assert genes.to_dict() == {"G1_guide_1": "G1"} and excluded.empty
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_rxrx3_run_claims_before_writing_exclusions(rxrx3_script, tmp_path):
+    out_dir = tmp_path / "run"
+    with pytest.raises(RuntimeError, match="stop before fitting"):
+        rxrx3_script.run(rxrx3_config(), out_dir)
+    assert (out_dir / "manifest.json").exists()
+    assert pd.read_csv(out_dir / "excluded_plates.csv").batch.tolist() == ["gene-001_2"]
+
+
+def test_rxrx3_refused_rerun_preserves_results(rxrx3_script, tmp_path):
+    out_dir = tmp_path / "run"
+    with pytest.raises(RuntimeError, match="stop before fitting"):
+        rxrx3_script.run(rxrx3_config(), out_dir)
+    before = {p.name: p.read_bytes() for p in out_dir.iterdir() if p.is_file()}
+    with pytest.raises(ValueError, match="incompatible"):
+        rxrx3_script.run(rxrx3_config(["proxy_controls=[empty]"]), out_dir)
+    after = {p.name: p.read_bytes() for p in out_dir.iterdir() if p.is_file()}
+    assert after == before and "excluded_plates.csv" in before and "config.yaml" in before
+
+
+def test_rxrx1_load_preserves_legacy_resume(tmp_path, monkeypatch):
+    from omegaconf import OmegaConf
+    from train_rxrx1_transfer import select_batch_unit, select_cell_type, select_proxy_controls
+
+    raw = additive_huvec()
+    raw.obs["cell_type"] = "HUVEC"
+    raw.obs["plate"] = "1"
+    symbols = tmp_path / "symbols.csv"
+    pd.DataFrame({"siRNA ID": ["a", "b"], "Gene Symbol": ["A1", "B1"]}).to_csv(symbols, index=False)
+    cfg = tiny_config([f"sirna_to_gene={symbols}"])
+    saved = OmegaConf.to_container(cfg, resolve=True)
+    expected = select_proxy_controls(
+        select_batch_unit(select_cell_type(raw, "HUVEC"), "plate"), cfg
+    )
+    claim_output(expected, cfg, tmp_path / "run")
+
+    script = recall_script()
+    monkeypatch.setattr(script, "load_rxrx1", lambda **_: raw)
+    data, genes, _, dropped = script.load(cfg)
+    claim_output(data, cfg, tmp_path / "run")
+    assert OmegaConf.to_container(cfg, resolve=True) == saved
+    assert "dataset" not in cfg and dropped == []
+    assert genes.to_dict() == {"a": "A1", "b": "B1"}

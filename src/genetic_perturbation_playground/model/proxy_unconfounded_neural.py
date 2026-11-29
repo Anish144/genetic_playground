@@ -301,6 +301,10 @@ class NeuralPerXEmbeddingBridge:
         cy = c.new_zeros((n_cats, n_envs, n_genes))  # (G, D, J)
         cyy = c.new_zeros((n_envs,))  # (D,)
         for e, (x, y) in enumerate(zip(xs, ys, strict=True)):
+            if not len(x):
+                # Environments with controls but no responses keep zero sums. CUDA
+                # index_add_ fails on an empty source once cy has over 2^31 entries.
+                continue
             cat = torch.as_tensor(np.asarray(x).argmax(axis=1), device=self.device)  # (n_e,)
             y = torch.as_tensor(
                 y, dtype=torch.float64, device=self.device

@@ -1,0 +1,67 @@
+# @package _global_
+# Known-relationship recall on RxRx3-core CRISPR wells, one batch per plate:
+# observed means vs linear and hybrid-bridge averages.
+# Spec: docs/superpowers/specs/2026-11-28-rxrx3-core-recall-design.md
+defaults:
+  - /common
+  - /search_spaces/rxrx1
+  - _self_
+  - override /neural: hybrid
+
+# Data: Recursion's per-well OpenPhenom embeddings (scripts/rxrx3_core/build.py)
+dataset: rxrx3_core
+proxy_controls: [positive]  # any of: positive, empty, intron, exon
+alignment: tvn  # none | tvn; fitted on control wells only, before control selection
+tvn:
+  controls: empty_control
+  centre_scale: plate  # plate | experiment | none
+  coral: experiment  # experiment | plate | none
+  ridge: 0.5
+# Scratch recall (spec): no alignment 0.127, this TVN 0.381 (mean CORUM/HuMAP/StringDB)
+
+# Recall
+centre_genes: false  # TVN profiles are already relative to the empty wells
+tail: 0.05  # fraction of gene pairs in each cosine tail
+annotations_dir: data/annotations
+databases: [CORUM, HuMAP, Reactome, SIGNOR, StringDB]
+
+# Tuning: per-guide plate folds, scored on plate-averaged predictions
+tune: true  # false fits the fixed settings below
+inner_folds: 3
+n_configs: 20  # bridge settings drawn from the grids below
+bridges: [neural]
+linear_reg_grid: [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0]
+
+# Bridge grids and checkpoints as configs/recall/rxrx1.yaml
+neural_checkpoints: [0, 5, 10, 20, 40, 60, 100, 150, 200, 300, 400]
+neural_grid:
+  lr: [5.0e-5, 1.0e-4, 2.5e-4]
+  reg: [1.0e-4, 1.0e-3, 1.0e-2]
+  weight_decay: [1.0e-5, 1.0e-4, 1.0e-2]
+  width_w: [128, 256]
+  psi_size: [32, 64, 128]
+neural_variant_grids:
+  shared_2nn:
+    deviation_reg: [1.0e-3, 1.0e-2, 1.0e-1, 1.0]
+  hybrid:
+    deviation_reg: [1.0e-3, 1.0e-2, 1.0e-1]
+    linear_reg: [1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1]
+
+# Models, fit on every batch. Linear reg (untuned): /common.
+seed: 0
+neural:
+  n_features_w: 32
+  width_w: 128
+  reg: 1.0e-6
+  weight_decay: 1.0e-2
+  n_steps: 200
+  cross_fit_folds: 5
+  gene_block_size: 384
+  device: cuda
+
+# Execution
+name: ???
+output_dir: outputs/rxrx3_core_recall/${name}
+hydra:
+  run:
+    dir: ${output_dir}/logs/${now:%Y-%m-%d_%H-%M-%S}

@@ -325,8 +325,10 @@ def gene_mapping(symbols: pd.Series) -> tuple[pd.Series, pd.Series]:
     return kept, reasons.dropna()
 
 
-def gene_profiles(means: pd.DataFrame, sirna_to_gene: pd.Series) -> tuple[pd.DataFrame, int]:
-    """Average siRNA means per gene and centre each feature across genes.
+def gene_profiles(
+    means: pd.DataFrame, sirna_to_gene: pd.Series, centre: bool = True
+) -> tuple[pd.DataFrame, int]:
+    """Average siRNA means per gene and, by default, centre each feature across genes.
 
     Parameters
     ----------
@@ -334,18 +336,23 @@ def gene_profiles(means: pd.DataFrame, sirna_to_gene: pd.Series) -> tuple[pd.Dat
         Mean embedding per siRNA, indexed by siRNA.
     sirna_to_gene : pandas.Series
         Gene symbol indexed by siRNA. siRNAs absent from it are dropped.
+    centre : bool, default=True
+        Subtract the mean profile across genes. Turn off for TVN-aligned
+        embeddings, which are already relative to the control wells.
 
     Returns
     -------
     result : tuple of (pandas.DataFrame, int)
         `(profiles, n_unmapped)`, where `profiles` has shape
-        (n_genes, n_features), is sorted by gene and has zero column means,
-        and `n_unmapped` counts the dropped siRNAs.
+        (n_genes, n_features) and is sorted by gene, with zero column means
+        when `centre` is true, and `n_unmapped` counts the dropped siRNAs.
     """
     genes = means.index.map(sirna_to_gene)
     mapped = genes.notna()
     profiles = means[mapped].groupby(genes[mapped]).mean()
-    return profiles - profiles.mean(), int((~mapped).sum())
+    if centre:
+        profiles = profiles - profiles.mean()
+    return profiles, int((~mapped).sum())
 
 
 def known_pairs(table: pd.DataFrame, genes: pd.Index) -> set[tuple[str, str]]:
@@ -383,6 +390,8 @@ def tail_recall(
         Nonempty set of known pairs of genes in `profiles.index`.
     tail : float, default=0.05
         Fraction of all gene pairs in each tail of the cosine distribution.
+    centre : bool, default=True
+        Centre gene profiles across genes; see `gene_profiles`.
 
     Returns
     -------
@@ -412,6 +421,7 @@ def recall_table(
     sirna_to_gene: pd.Series,
     databases: dict[str, pd.DataFrame],
     tail: float = 0.05,
+    centre: bool = True,
 ) -> pd.DataFrame:
     """Compute the recall of every estimate against every database.
 
@@ -426,6 +436,8 @@ def recall_table(
         Pair table by database name, one gene in each of the first two columns.
     tail : float, default=0.05
         Fraction of all gene pairs in each tail of the cosine distribution.
+    centre : bool, default=True
+        Centre gene profiles across genes; see `gene_profiles`.
 
     Returns
     -------
@@ -440,7 +452,7 @@ def recall_table(
     """
     rows = []
     for estimator, means in estimates.items():
-        profiles, n_unmapped = gene_profiles(means, sirna_to_gene)
+        profiles, n_unmapped = gene_profiles(means, sirna_to_gene, centre)
         for database, table in databases.items():
             pairs = known_pairs(table, profiles.index)
             if not pairs:
