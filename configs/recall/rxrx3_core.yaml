@@ -50,6 +50,7 @@ neural_variant_grids:
 # Models, fit on every batch. Linear reg (untuned): /common.
 seed: 0
 neural:
+  intercept_reg: 1.0e-8  # intercepts effectively unpenalised; reg tunes only shared coefficients (docs/superpowers/specs/2026-11-30-intercept-penalty-design.md)
   n_features_w: 32
   width_w: 128
   reg: 1.0e-6

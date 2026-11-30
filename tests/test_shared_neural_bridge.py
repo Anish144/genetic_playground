@@ -73,7 +73,7 @@ def _explicit_ridge(model, pairs, embeddings, fit, scored):
     local = torch.cat((torch.ones_like(deviation[:, :1]), deviation), dim=1)
     category_features = (pairs.x[:, :, None] * local[pairs.env, None, :]).flatten(1)
     design = torch.cat((category_features, shared[pairs.env]), dim=1)
-    local_penalty = embeddings.new_tensor([model.reg] + [model.deviation_reg] * q)
+    local_penalty = embeddings.new_tensor([model.intercept_reg] + [model.deviation_reg] * q)
     shared_penalty = embeddings.new_full((shared.shape[1],), getattr(model, "linear_reg", 0.0))
     shared_penalty[:q] = model.reg
     penalties = torch.cat((local_penalty.repeat(pairs.x.shape[1]), shared_penalty))
@@ -294,3 +294,43 @@ def test_hybrid_zero_controls_reduces_rank():
     assert model.control_basis_.shape == (4, 0)
     assert model.full_coef_.shape == (4, 5) and not model.full_coef_.any()
     assert np.isfinite(model.predict(np.eye(4), ws[0])).all()
+
+
+@pytest.mark.parametrize("linear_reg", [None, 0.002])
+@pytest.mark.parametrize("n_outputs", [3, 8])  # D = 5: direct path, then Gram path
+def test_intercept_reg_penalises_only_intercepts(linear_reg, n_outputs):
+    xs, ys, ws, counts = _environments(n_outputs)
+    model = _model(linear_reg, reg=0.05, intercept_reg=1e-8)
+    data = model._to_tensors(xs, ys, ws, counts)
+    pairs = pair_data(xs, ys, ws, counts, device=model.device)
+    generator = torch.Generator().manual_seed(3)
+    embeddings = torch.randn(5, _width(model), generator=generator, dtype=torch.float64)
+    fit = torch.tensor([False, True, True, False, True])
+    solver = model._ridge_solver(data, embeddings, fit)
+    expected, _, _ = _explicit_ridge(model, pairs, embeddings, fit, ~fit)
+    for actual, wanted in zip(solver.coefficients(), expected, strict=True):
+        torch.testing.assert_close(actual, wanted, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("linear_reg", [None, 0.002])
+def test_intercept_reg_defaults_to_reg_and_matches_tied_fit(linear_reg):
+    xs, ys, ws, counts = _environments()
+    unset = _model(linear_reg, n_steps=2).fit(xs, ys, ws, counts)
+    tied = _model(linear_reg, n_steps=2, intercept_reg=0.003).fit(xs, ys, ws, counts)
+    assert unset.intercept_reg == unset.reg == 0.003
+    for name in ("intercept_", "shared_coef_", "deviation_coef_"):
+        torch.testing.assert_close(getattr(unset, name), getattr(tied, name), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), float("inf")])
+def test_intercept_reg_must_be_finite_and_positive(value):
+    with pytest.raises(ValueError, match="intercept_reg"):
+        _model(None, intercept_reg=value)
+
+
+def test_config_passes_intercept_reg_to_the_bridge():
+    from genetic_perturbation_playground.config import HybridConfig
+    from genetic_perturbation_playground.model.batch_transfer import build_neural
+
+    model = build_neural(HybridConfig(intercept_reg=1e-8))
+    assert model.model.bridge_kwargs["intercept_reg"] == 1e-8

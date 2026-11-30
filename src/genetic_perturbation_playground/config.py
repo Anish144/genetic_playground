@@ -152,10 +152,14 @@ class Shared2NNConfig(PerXConfig):
     deviation_reg : float or None, default=None
         Positive deviation penalty. None uses the final model's reg, including
         any tuning override. Both penalties must be finite and positive.
+    intercept_reg : float or None, default=None
+        Positive penalty on each perturbation's intercept. None uses the final
+        model's reg, so intercepts and shared coefficients share one penalty.
+        A small value such as 1e-8 leaves intercepts effectively unpenalised.
 
     Attributes
     ----------
-    variant, deviation_reg
+    variant, deviation_reg, intercept_reg
         The supplied values, alongside the inherited settings. None remains
         unset until model construction so it can follow a trial's ridge penalty.
 
@@ -167,6 +171,7 @@ class Shared2NNConfig(PerXConfig):
 
     variant: str = "shared_2nn"
     deviation_reg: float | None = None
+    intercept_reg: float | None = None
 
 
 @dataclass

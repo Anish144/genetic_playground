@@ -450,19 +450,24 @@ class NeuralSharedEmbeddingBridge(NeuralPerXEmbeddingBridge):
     with q entries. Fit the intercepts a and coefficients b and c together:
 
         y_hat[x, e] = a[x] + s[e] @ b + d[e] @ c[x]
-        penalty = N * (reg * (sum_x ||a[x]||^2 + ||b||^2)
+        penalty = N * (intercept_reg * sum_x ||a[x]||^2 + reg * ||b||^2
                        + deviation_reg * sum_x ||c[x]||^2)
 
-    Minimise weighted squared errors plus this penalty, including the intercept
-    penalty. Larger deviation_reg pulls category responses toward the shared
-    effect. Network training and other settings follow NeuralPerXEmbeddingBridge;
+    Minimise weighted squared errors plus this penalty. Larger deviation_reg
+    pulls category responses toward the shared effect. A small intercept_reg
+    keeps each category's own effect: with the proxy terms fixed, a[x] is its
+    residual mean scaled by n[x] / (n[x] + N * intercept_reg), where n[x] is
+    the category's response count. Network training and other settings follow NeuralPerXEmbeddingBridge;
     n_features_w, width_w and depth apply to each network.
 
     Parameters
     ----------
     deviation_reg : float or None, default=None
-        Positive penalty for category deviations. None uses reg. Both reg and
-        deviation_reg must be finite and positive.
+        Positive penalty for category deviations. None uses reg.
+    intercept_reg : float or None, default=None
+        Positive penalty for category intercepts. None uses reg, which then
+        penalises intercepts and shared coefficients alike. reg,
+        deviation_reg and intercept_reg must be finite and positive.
 
     Attributes
     ----------
@@ -503,13 +508,16 @@ class NeuralSharedEmbeddingBridge(NeuralPerXEmbeddingBridge):
     """
 
     deviation_reg: float | None = Shared2NNConfig.deviation_reg
+    intercept_reg: float | None = Shared2NNConfig.intercept_reg
 
     def __post_init__(self):
-        """Default deviation_reg to reg and require finite, positive penalties."""
+        """Default deviation_reg and intercept_reg to reg; require finite, positive penalties."""
         super().__post_init__()
         if self.deviation_reg is None:
             self.deviation_reg = self.reg
-        for name in ("reg", "deviation_reg"):
+        if self.intercept_reg is None:
+            self.intercept_reg = self.reg
+        for name in ("reg", "deviation_reg", "intercept_reg"):
             value = getattr(self, name)
             if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
@@ -550,7 +558,7 @@ class NeuralSharedEmbeddingBridge(NeuralPerXEmbeddingBridge):
             data,
             embeddings,
             fit,
-            reg=self.reg,
+            reg=self.intercept_reg,
             deviation_reg=self.deviation_reg,
             shared_reg=shared_reg,
         )
@@ -642,7 +650,7 @@ class NeuralHybridEmbeddingBridge(NeuralSharedEmbeddingBridge):
     With the linear term enabled, the prediction and coefficient penalty are::
 
         y_hat[x, e] = a[x] + s[e] @ b + mean(W[e]) @ B + d[e] @ c[x]
-        penalty = N * (reg * (||a||^2 + ||b||^2)
+        penalty = N * (intercept_reg * ||a||^2 + reg * ||b||^2
                        + deviation_reg * ||c||^2 + linear_reg * ||B||^2)
 
     The ridge solution B lies in the row space of the D training control

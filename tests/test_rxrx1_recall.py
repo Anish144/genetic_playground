@@ -386,9 +386,11 @@ def test_recall_configs_select_dataset_without_changing_rxrx1(config, dataset):
         assert cfg.tvn.centre_scale == "plate" and cfg.tvn.coral == "experiment"
         assert cfg.centre_genes is False
         assert cfg.neural.variant == "hybrid"
+        assert cfg.neural.intercept_reg == 1e-8
     else:
         assert "dataset" not in cfg and "alignment" not in cfg and "centre_genes" not in cfg
         assert cfg.proxy_controls == "positive"
+        assert cfg.neural.intercept_reg is None
 
 
 def recall_script():
