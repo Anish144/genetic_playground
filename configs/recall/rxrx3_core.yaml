@@ -14,10 +14,9 @@ proxy_controls: [positive]  # any of: positive, empty, intron, exon
 alignment: tvn  # none | tvn; fitted on control wells only, before control selection
 tvn:
   controls: empty_control
-  centre_scale: plate  # plate | experiment | none
-  coral: experiment  # experiment | plate | none
+  batch_col: batch  # same labels as the model; null for global whitening only
   ridge: 0.5
-# Scratch recall (spec): no alignment 0.127, this TVN 0.381 (mean CORUM/HuMAP/StringDB)
+# Recursion TVN: pooled control standardisation, PCA, then same-batch scaling/CORAL.
 
 # Recall
 centre_genes: false  # TVN profiles are already relative to the empty wells

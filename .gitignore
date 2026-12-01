@@ -13,7 +13,10 @@ wheels/
 /data/
 *.h5ad
 /outputs/
-docs/
+docs/*
+!docs/notes/
+docs/notes/*
+!docs/notes/tvn.tex
 /wandb/
 
 

@@ -383,7 +383,7 @@ def test_recall_configs_select_dataset_without_changing_rxrx1(config, dataset):
     if dataset == "rxrx3_core":
         assert list(cfg.proxy_controls) == ["positive"]
         assert cfg.alignment == "tvn"
-        assert cfg.tvn.centre_scale == "plate" and cfg.tvn.coral == "experiment"
+        assert cfg.tvn.batch_col == "batch"
         assert cfg.centre_genes is False
         assert cfg.neural.variant == "hybrid"
         assert cfg.neural.intercept_reg == 1e-8
@@ -409,6 +409,22 @@ def rxrx3_config(extra=()):
     with initialize_config_dir(str(CONFIGS), version_base=None):
         overrides = ["name=t", "tune=false", "alignment=none", "neural.device=cpu"]
         return compose("recall/rxrx3_core", [*overrides, *extra])
+
+
+@pytest.mark.parametrize("group", ["plate", "experiment"])
+def test_rxrx3_load_aligns_targets_and_proxies_with_model_batches(monkeypatch, group):
+    from test_alignment import recursion_reference
+
+    raw, expected = recursion_reference()
+    if group == "experiment":
+        raw.obs["batch"] = raw.obs.experiment_batch
+    script = recall_script()
+    monkeypatch.setattr(script, "load_rxrx3_core", lambda: raw)
+    data, genes, excluded, dropped = script.load(rxrx3_config(["alignment=tvn"]))
+    selected = raw.obs.well_type.isin(["positive_control", "treatment"])
+    np.testing.assert_allclose(data.X, np.asarray(expected[group])[selected], rtol=1e-5, atol=1e-6)
+    pd.testing.assert_series_equal(data.obs.batch, raw.obs.loc[selected, "batch"])
+    assert genes.to_dict() == {"G1_guide_1": "G1"} and excluded.empty and not dropped
 
 
 @pytest.fixture
